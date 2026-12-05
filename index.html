@@ -636,7 +636,7 @@ function guessSec(line){
 function secDefault(r,sec){
   var ing=r.t0==='ingreso';
   if(sec==='personal')return ing?'ingreso':'gasto';
-  if(sec==='negocio')return ing?'venta':'gasto';
+  if(sec==='negocio')return ing?'venta':(/compr[eé]|compra|mercader[ií]a|stock|proveedor|inventario/i.test(r.nota||'')?'compra':'gasto');
   if(sec==='familia')return ing?'recibido':'gasto';
   var t=r.nota||'';
   if(/me prest|le debo|debo a|me fiaron/i.test(t))return 'debo';
