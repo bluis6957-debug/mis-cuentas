@@ -52,6 +52,8 @@ input[type=file]{width:100%;font-size:14px;padding:8px 0}
 ol.pasos{margin:0 0 10px;padding-left:20px;font-size:13px;color:var(--muted)}
 .skip{margin-top:12px;font-size:13px;color:var(--muted)}
 .skip li{padding:4px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.bulk{border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0;background:var(--bg)}
+.bulk .f{margin:8px 0}
 .irow{border-top:1px solid var(--line);padding:10px 0}
 .irow .top2{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
 .irow .top2 label{margin:0;display:flex;align-items:center;gap:8px}
@@ -595,16 +597,17 @@ function localParse(txt,anio){
     var am=findAmount(rest);
     if(!am||!(am.val>0)){if(d){cur=d.fecha;}else skipped.push(raw.trim());return;}
     rest=rest.slice(0,am.i)+' '+rest.slice(am.i+am.tok.length);
-    var tipo=/ingres|sueldo|cobr[eé]|vend[ií]|pagaron|\+/i.test(line)?'ingreso':'gasto';
+    var tipo=/ingres|sueldo|cobr[eé]|vend[ií]|pagaron|me di[oó]|me dieron|recib[ií]|\+/i.test(line)?'ingreso':'gasto';
     var fecha=d?d.fecha:cur,inh=!d&&!!cur;
-    rows.push({inc:true,fecha:fecha,tipo:tipo,cat:guessCat(line,tipo),monto:am.val,nota:rest.replace(/\bbs\.?(?=\s|$)/ig,' ').replace(/[+\-:;|=]+/g,' ').replace(/\s+/g,' ').trim(),dud:!fecha,inh:inh});
+    rows.push({inc:true,sec:guessSec(line),t0:tipo,fecha:fecha,tipo:tipo,cat:guessCat(line,tipo),monto:am.val,nota:rest.replace(/\bbs\.?(?=\s|$)/ig,' ').replace(/[+\-:;|=]+/g,' ').replace(/\s+/g,' ').trim(),dud:!fecha,inh:inh});
   });
+  rows.forEach(function(r){var c=r.cat;impSetSec(r,r.sec);if(r.sec==='personal')r.cat=c;});
   return {rows:rows,skipped:skipped};
 }
 function impMarkDup(){
   var mv=movs();
   IMP.rows.forEach(function(r){
-    r.dup=mv.some(function(m){return m.fecha===r.fecha&&m.tipo===r.tipo&&m.cat===r.cat&&Math.abs(m.monto-r.monto)<0.005;});
+    r.dup=r.sec==='personal'&&mv.some(function(m){return m.fecha===r.fecha&&m.tipo===r.tipo&&m.cat===r.cat&&Math.abs(m.monto-r.monto)<0.005;});
     if(r.dup)r.inc=false;
   });
 }
@@ -617,30 +620,84 @@ function impGo(){
   impMarkDup();renderImp();
   if(!IMP.rows.length)err.textContent='No encontré movimientos para agregar. Cada movimiento necesita su monto, por ejemplo: 3/12 almuerzo 25.';
 }
+var SECS=[['personal','Personal'],['negocio','Negocio'],['familia','Familia'],['deuda','Deudas']];
+var SEC_TIPOS={
+  personal:[['gasto','Gasto'],['ingreso','Ingreso']],
+  negocio:[['venta','Venta'],['compra','Compra de mercadería'],['gasto','Gasto del negocio']],
+  familia:[['recibido','Recibido de mamá'],['gasto','Gasto del fondo'],['aporte','Puse de mi bolsillo']],
+  deuda:[['debo','Yo debo'],['medeben','Me deben']]
+};
+function guessSec(line){
+  if(/mam[aá]|fondo familiar|hermano|hermana/i.test(line))return 'familia';
+  if(/mercader[ií]a|cliente|proveedor|stock|inventario|reventa|venta de/i.test(line))return 'negocio';
+  if(/pr[eé]stamo|prest[eé]|me debe|le debo|debo a|deuda/i.test(line))return 'deuda';
+  return 'personal';
+}
+function secDefault(r,sec){
+  var ing=r.t0==='ingreso';
+  if(sec==='personal')return ing?'ingreso':'gasto';
+  if(sec==='negocio')return ing?'venta':'gasto';
+  if(sec==='familia')return ing?'recibido':'gasto';
+  var t=r.nota||'';
+  if(/me prest|le debo|debo a|me fiaron/i.test(t))return 'debo';
+  if(/pr[eé]st[eé]|me debe|me deben|le fi[eé]/i.test(t))return 'medeben';
+  return ing?'medeben':'debo';
+}
+function impSetSec(r,sec){
+  r.sec=sec;r.tipo=secDefault(r,sec);
+  if(sec==='personal')r.cat=guessCat(r.nota||'',r.tipo);
+  else if(sec==='familia')r.cat=CATS_F.indexOf(r.cat)>=0?r.cat:'Otros';
+}
+function impCatList(r){return r.sec==='personal'?(r.tipo==='gasto'?CATS_G:CATS_I):(r.sec==='familia'&&r.tipo==='gasto'?CATS_F:null);}
 function impOptions(list,val){return list.map(function(c){return '<option value="'+esc(c)+'"'+(c===val?' selected':'')+'>'+esc(c)+'</option>';}).join('');}
+function impPairs(list,val){return list.map(function(c){return '<option value="'+c[0]+'"'+(c[0]===val?' selected':'')+'>'+esc(c[1])+'</option>';}).join('');}
 function impCount(){return IMP.rows.filter(function(r){return r.inc;}).length;}
 function impFooter(){var b=$('#imp-add');if(b){var n=impCount();b.textContent='Agregar '+n+(n===1?' movimiento':' movimientos');b.disabled=!n;}}
+function impSecResumen(){
+  var c={};IMP.rows.forEach(function(r){if(r.inc)c[r.sec]=(c[r.sec]||0)+1;});
+  return SECS.filter(function(x){return c[x[0]];}).map(function(x){return x[1]+': '+c[x[0]];}).join(' · ');
+}
 function renderImp(){
   var box=$('#imp-prev');
   var sk=IMP.skipped&&IMP.skipped.length?'<details class="skip"><summary>Líneas que no se agregaron ('+IMP.skipped.length+')</summary><p class="sub">Eran totales, títulos o líneas sin monto.</p><ul class="list">'+IMP.skipped.map(function(x){return '<li>'+esc(x)+'</li>';}).join('')+'</ul></details>':'';
   if(!IMP.rows.length){box.innerHTML=sk;return;}
-  box.innerHTML='<h3>Revisa antes de agregar</h3><p class="sub">Corrige lo que esté mal. Las filas con aviso conviene mirarlas. Las que ya existen vienen sin marcar.</p>'+IMP.rows.map(function(r,i){
+  var bsec=IMP.bsec||'personal',bwho=IMP.bwho||'marcadas';
+  var bulk='<div class="bulk"><b>Mandar varias a una sección</b>'+
+    '<div class="f"><select id="imp-bwho" aria-label="Cuáles"><option value="marcadas"'+(bwho==='marcadas'?' selected':'')+'>Solo las marcadas</option><option value="todas"'+(bwho==='todas'?' selected':'')+'>Todas</option></select>'+
+    '<select id="imp-bsec" aria-label="Sección">'+impPairs(SECS,bsec)+'</select></div>'+
+    '<div class="acts2"><button class="btn" type="button" data-act="imp-bulk">Aplicar</button><button class="btn sec" type="button" data-act="imp-all">Marcar todas</button><button class="btn sec" type="button" data-act="imp-none">Quitar marcas</button></div></div>';
+  box.innerHTML='<h3>Revisa antes de agregar</h3><p class="sub">Cada fila tiene su sección. Puedes cambiarla una por una o mandar varias juntas con el cuadro de abajo. Las que ya existen vienen sin marcar.</p>'+bulk+'<p class="sub" id="imp-res">'+esc(impSecResumen())+'</p>'+IMP.rows.map(function(r,i){
+    var cl=impCatList(r);
     return '<div class="irow"><div class="top2"><label><input type="checkbox" data-ii="'+i+'" data-fld="inc"'+(r.inc?' checked':'')+'> Incluir</label><span>'+(r.dup?'<span class="tag">Ya existe</span> ':'')+(r.dud?'<span class="tag warn">Revisa</span>':'')+(r.inh&&!r.dud?'<span class="tag">Fecha del título</span>':'')+'</span><button class="lk" type="button" data-act="imp-del" data-ii="'+i+'">Quitar</button></div>'+
-      '<div class="f"><input type="date" data-ii="'+i+'" data-fld="fecha" value="'+esc(r.fecha)+'" aria-label="Fecha"><input type="text" inputmode="decimal" data-ii="'+i+'" data-fld="monto" value="'+(r.monto>0?esc(String(r.monto).replace('.',',')):'')+'" placeholder="Monto" aria-label="Monto en Bs">'+
-      '<select data-ii="'+i+'" data-fld="tipo" aria-label="Tipo"><option value="gasto"'+(r.tipo==='gasto'?' selected':'')+'>Gasto</option><option value="ingreso"'+(r.tipo==='ingreso'?' selected':'')+'>Ingreso</option></select>'+
-      '<select id="ic-'+i+'" data-ii="'+i+'" data-fld="cat" aria-label="Categoría">'+impOptions(r.tipo==='gasto'?CATS_G:CATS_I,r.cat)+'</select>'+
-      '<input class="full" type="text" data-ii="'+i+'" data-fld="nota" value="'+esc(r.nota)+'" placeholder="Nota" aria-label="Nota"></div></div>';
+      '<div class="f"><select class="full" data-ii="'+i+'" data-fld="sec" aria-label="Sección">'+impPairs(SECS,r.sec)+'</select>'+
+      '<input type="date" data-ii="'+i+'" data-fld="fecha" value="'+esc(r.fecha)+'" aria-label="Fecha"><input type="text" inputmode="decimal" data-ii="'+i+'" data-fld="monto" value="'+(r.monto>0?esc(String(r.monto).replace('.',',')):'')+'" placeholder="Monto" aria-label="Monto en Bs">'+
+      '<select data-ii="'+i+'" data-fld="tipo" aria-label="Tipo">'+impPairs(SEC_TIPOS[r.sec],r.tipo)+'</select>'+
+      (cl?'<select id="ic-'+i+'" data-ii="'+i+'" data-fld="cat" aria-label="Categoría">'+impOptions(cl,r.cat)+'</select>':'')+
+      '<input class="full" type="text" data-ii="'+i+'" data-fld="nota" value="'+esc(r.nota)+'" placeholder="'+(r.sec==='negocio'?'Producto o detalle':r.sec==='deuda'?'Persona':'Nota')+'" aria-label="Nota"></div></div>';
   }).join('')+'<div class="acts2"><button class="btn" type="button" id="imp-add" data-act="imp-add">Agregar</button><button class="btn sec" type="button" data-act="imp-clear">Descartar</button></div>'+sk;
   impFooter();
+}
+function impBulk(){
+  var sec=$('#imp-bsec').value,who=$('#imp-bwho').value;IMP.bsec=sec;IMP.bwho=who;
+  var n=0;IMP.rows.forEach(function(r){if(who==='todas'||r.inc){impSetSec(r,sec);n++;}});
+  renderImp();toast(n?(n+(n===1?' fila movida':' filas movidas')+' a '+SECS.filter(function(x){return x[0]===sec;})[0][1]):'No hay filas marcadas');
 }
 function impAdd(){
   var err=$('#imp-err');err.textContent='';
   var rows=IMP.rows.filter(function(r){return r.inc;});
   if(!rows.length)return;
   if(rows.some(function(r){return !r.fecha||!(r.monto>0);})){err.textContent='Hay filas sin fecha o sin monto. Complétalas o quítalas.';return;}
-  rows.forEach(function(r){var it={id:newId(),kind:'mov',tipo:r.tipo,fecha:r.fecha,cat:r.cat,monto:r.monto,nota:r.nota||''};S.items.push(it);persist('p',it);});
+  rows.forEach(function(r){
+    var it;
+    if(r.sec==='negocio')it={id:newId(),kind:'neg',tipo:r.tipo,fecha:r.fecha,desc:r.nota||'Sin detalle',monto:r.monto,nota:''};
+    else if(r.sec==='familia')it={id:newId(),kind:'fam',tipo:r.tipo,fecha:r.fecha,cat:r.tipo==='gasto'?(r.cat||'Otros'):'',monto:r.monto,por:'',nota:r.nota||''};
+    else if(r.sec==='deuda')it={id:newId(),kind:'debt',dir:r.tipo,persona:r.nota||'Sin nombre',monto:r.monto,fecha:r.fecha,limite:'',nota:'',pagado:false};
+    else it={id:newId(),kind:'mov',tipo:r.tipo,fecha:r.fecha,cat:r.cat,monto:r.monto,nota:r.nota||''};
+    S.items.push(it);
+  });
+  var res=impSecResumen();
   mirror();IMP.rows=[];IMP.skipped=[];renderImp();$('#imp-txt').value='';refresh();
-  toast(rows.length+(rows.length===1?' movimiento agregado':' movimientos agregados'));
+  toast(rows.length+(rows.length===1?' agregado':' agregados')+(res?' ('+res+')':''));
 }
 
 /* ---------- Historial ---------- */
@@ -900,6 +957,9 @@ document.addEventListener('click',function(e){
   else if(a==='imp-add')impAdd();
   else if(a==='imp-clear'){IMP.rows=[];IMP.skipped=[];renderImp();$('#imp-err').textContent='';}
   else if(a==='imp-del'){IMP.rows.splice(+el.dataset.ii,1);renderImp();}
+  else if(a==='imp-bulk')impBulk();
+  else if(a==='imp-all'){IMP.rows.forEach(function(r){r.inc=true;});renderImp();}
+  else if(a==='imp-none'){IMP.rows.forEach(function(r){r.inc=false;});renderImp();}
   else if(a==='rep-per'){S.rep.per=el.dataset.v;renderRep();}
   else if(a==='rep-go')doReport();
   else if(a==='rep-copy')copyReport();
@@ -917,15 +977,18 @@ document.addEventListener('change',function(e){
   if(t.dataset&&t.dataset.fld&&t.dataset.ii!=null){
     var r=IMP.rows[+t.dataset.ii],f=t.dataset.fld;
     if(r){
-      if(f==='inc')r.inc=t.checked;
+      if(f==='inc'){r.inc=t.checked;}
       else if(f==='monto')r.monto=parseMonto(t.value);
+      else if(f==='sec'){impSetSec(r,t.value);r.dud=!r.fecha||!(r.monto>0);renderImp();return;}
+      else if(f==='tipo'){r.tipo=t.value;if(r.sec==='personal'){var lst=r.tipo==='gasto'?CATS_G:CATS_I;if(lst.indexOf(r.cat)<0)r.cat='Otros';}else if(r.sec==='familia'&&r.tipo==='gasto'&&CATS_F.indexOf(r.cat)<0)r.cat='Otros';r.dud=!r.fecha||!(r.monto>0);renderImp();return;}
       else r[f]=t.value;
-      if(f==='tipo'){var lst=r.tipo==='gasto'?CATS_G:CATS_I;if(lst.indexOf(r.cat)<0)r.cat='Otros';$('#ic-'+t.dataset.ii).innerHTML=impOptions(lst,r.cat);}
       r.dud=!r.fecha||!(r.monto>0);
-      impFooter();
+      impFooter();var rs=$('#imp-res');if(rs)rs.textContent=impSecResumen();
     }
     return;
   }
+  if(t.id==='imp-bsec'){IMP.bsec=t.value;return;}
+  if(t.id==='imp-bwho'){IMP.bwho=t.value;return;}
   if(t.dataset&&t.dataset.act==='sel'){if(t.checked)S.sel[t.dataset.id]=true;else delete S.sel[t.dataset.id];renderInicio();renderRep();return;}
   if(t.id==='ftipo'){S.ui.ftipo=t.value;var lst=t.value==='gasto'?CATS_G:t.value==='ingreso'?CATS_I:CATS_G.concat(CATS_I.filter(function(c){return CATS_G.indexOf(c)<0;}));fillSel($('#fcat'),lst,null,'<option value="todas">Todas</option>');S.ui.fcat='todas';$('#fcat').value='todas';renderInicio();renderRep();}
   else if(t.id==='fcat'){S.ui.fcat=t.value;renderInicio();renderRep();}
